@@ -5,6 +5,7 @@
 
 #include <tuple>
 #include "basalt/program/grammar/schema.hpp"
+#include <sstream>
 
 namespace basalt::program::grammar {
 
