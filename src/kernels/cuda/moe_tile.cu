@@ -27,6 +27,7 @@ namespace xt = basalt::kernels::xt;
 // the widths the kernels are built for: Qwen3.6-35B-A3B's 2048 x 512 (and its 256 tensor-parallel shard), and
 // Ornith-1.5-122B's 3072 x 1024
 constexpr int kHidden = 2048, kFf = 512;
+constexpr int kFf768 = 768;
 constexpr int kOrnWidth = 3072, kOrnFf = 1024;
 
 void check_err(cudaError_t e, const char* what) {
@@ -221,9 +222,10 @@ void down_one(const Experts& e, const TilePlan& p, const uint16_t* h, float* y, 
 void check_shape(const Experts& e, const TilePlan& p, const char* what) {
     const bool qwen = e.hidden == kHidden && (e.ff == kFf || e.ff == 256) && (e.type == xt::kNvfp4 || e.type == xt::kMxfp8);
     const bool ornith = e.hidden == kOrnWidth && e.ff == kOrnFf && e.type == xt::kNvfp4;
-    if (!(qwen || ornith) || e.n_expert <= 0 || e.n_expert > xt::kMaxGroups || p.pairs > kPlanMaxPairs) {
+    const bool nv768 = e.hidden == kHidden && e.ff == kFf768 && e.type == xt::kNvfp4;
+    if (!(qwen || ornith || nv768) || e.n_expert <= 0 || e.n_expert > xt::kMaxGroups || p.pairs > kPlanMaxPairs) {
         basalt::log::error("basalt", "%s: type %d, hidden %d, width %d, %d experts, %d pairs (built for NVFP4 / MXFP8 %d x %d/256, "
-                           "and NVFP4 %d x %d, %d experts)", what, e.type, e.hidden, e.ff, e.n_expert, p.pairs, kHidden, kFf,
+                           "and NVFP4 2048 x 768 or %d x %d, %d experts)", what, e.type, e.hidden, e.ff, e.n_expert, p.pairs, kHidden, kFf,
                            kOrnWidth, kOrnFf, xt::kMaxGroups);
         std::abort();
     }
@@ -321,6 +323,8 @@ void down_tile(const Experts& e, const TilePlan& p, const uint16_t* h, float* y,
     if (e.ff == 256) {
         if (p.pairs < kWideDown) down_one<256, Down256>(e, p, h, y, s);
         else down_one<256, DownWide256>(e, p, h, y, s);
+    } else if (e.ff == kFf768) {
+        down_nvfp4<kFf768>(e, p, h, y, s);
     } else if (e.ff == kOrnFf) {
         down_nvfp4<kOrnFf>(e, p, h, y, s);
     } else {

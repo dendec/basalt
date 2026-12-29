@@ -46,8 +46,8 @@ void top_k(const float* logits, int ld, int T, int n_expert, int n_used, int32_t
 /// dst[i] and its expert exp[i].  The entries of an expert are in no fixed order.  T * n_used at most 32768.
 void group(const int32_t* idx, int T, int n_used, int n_expert, int32_t* bounds, int32_t* tok, int32_t* dst, int32_t* exp, void* stream);
 
-/// A decode window's experts on tensor cores (FP32 accumulation; kernels/cuda/expert_tile.cuh), hidden 2048 and width 512
-/// (or 256 for tensor-parallel shards): the normed rows x [rows][hidden] (FP32), moe_plan's groups (expert_plan.hpp;
+/// A decode window on tensor cores (FP32 accumulation; kernels/cuda/expert_tile.cuh), 2048 x 512 or 256, plus NVFP4
+/// 2048 x 768 and 3072 x 1024: the normed rows x [rows][hidden] (FP32), moe_plan's groups (expert_plan.hpp;
 /// blobs: each expert's address), then h [entry][ff] (at xh_pos) and y [pair][hidden] (FP32, the pair p = t * n_used + k).
 /// NVFP4 is W4A16 with f16 activations (x is written to xh [rows][hidden] as f16 at xt::xh_pos, or rounded to f16 on the
 /// fly for the smallest discrete decode windows; moe_tile.cu) and an f16 h; MXFP8 is W8A16 with bf16 activations (x always

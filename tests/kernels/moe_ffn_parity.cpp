@@ -1,5 +1,4 @@
-// tests/kernels/moe_ffn_parity.cpp - the routed-expert kernels of moe_ffn.hpp at the Qwen3.6-35B-A3B geometry (hidden 2048, expert
-// width 512, 256 experts, 8 used) on random weights and activations, against a CPU reference in double precision.
+// tests/kernels/moe_ffn_parity.cpp - routed expert kernels on random weights and activations against a double CPU reference.
 //
 //   - top_k, router, combine, group: against their definitions on the CPU.
 //   - the tensor-core gate_up and down (W4A16): against the dequantized weights with the activations rounded to f16 as the
@@ -29,7 +28,7 @@ namespace moe = basalt::kernels::moe;
 
 namespace {
 int H = 2048, F = 512;   // the hidden size and the expert width (argv: H F)
-constexpr int E = 256, K = 8;
+constexpr int K = 8;
 std::mt19937 rng(11);
 int fails = 0;
 
@@ -115,13 +114,16 @@ int main(int argc, char** argv) {
         H = std::atoi(argv[1]);
         F = std::atoi(argv[2]);
     }
-    if ((argc != 1 && argc != 3) || !((H == 2048 && F == 512) || (H == 3072 && F == 1024))) {
-        std::fprintf(stderr, "usage: moe_ffn_parity [HIDDEN FF] (2048 512, the default, or 3072 1024)\n");
+    if ((argc != 1 && argc != 3) || !((H == 2048 && (F == 512 || F == 768)) || (H == 3072 && F == 1024))) {
+        std::fprintf(stderr, "usage: moe_ffn_parity [HIDDEN FF] (2048 512, the default, 2048 768, or 3072 1024)\n");
         return 2;
     }
-    const size_t blob = moe::blob_bytes(H, F), tail_at = moe::tail_offset(H, F);
+    const int E = F == 768 ? 128 : 256;
+    const size_t tail_at = moe::tail_offset(H, F);
+    // The 768-wide pack stores the scale tail without MMQ padding.
+    const size_t blob = F == 768 ? tail_at + 16 : moe::blob_bytes(H, F);
     const size_t mat_bytes = (size_t) F * (H / 64) * 36;                  // gate (and up, and down: the same size)
-    std::printf("qwen35moe expert kernels: hidden %d, expert width %d, %d experts, %d used; blob %zu bytes\n", H, F, E, K, blob);
+    std::printf("routed expert kernels: hidden %d, expert width %d, %d experts, %d used; blob %zu bytes\n", H, F, E, K, blob);
 
     // ---- the experts: random matrices in the blob layout
     std::vector<uint8_t> hexperts((size_t) E * blob, 0);
