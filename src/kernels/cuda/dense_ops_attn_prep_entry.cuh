@@ -53,6 +53,11 @@ void attn_qk_prepare(const float* q_full, const float* k, const float* v, const 
         basalt::log::error("basalt", "attn_qk_prepare: a rotary width of %d in %d-wide heads", rope.rot, hd);
         std::exit(1);
     }
+    // KV-only writes have no query heads and omit the query norm.
+    if ((n_head && (q_norm == nullptr) != (k_norm == nullptr)) || (!k_norm && hd != 128)) {
+        basalt::log::error("basalt", "attn_qk_prepare: expected both norms or neither for 128-wide heads");
+        std::exit(1);
+    }
     // A prompt can fill the drafter's ring more than once. Blocks for rows one turn apart
     // would race for the same cell. A KV-only write needs just the last turn, at its original positions.
     if (n_head == 0 && !cell0_dev && cap > 0 && T > cap) {
@@ -70,10 +75,12 @@ void attn_qk_prepare(const float* q_full, const float* k, const float* v, const 
         launch_pdl(attn_qk_prepare_kernel<256>, grid, dim3(256), 0, (cudaStream_t) stream, q_full, k, v, q_norm, k_norm, eps, r,
                    pos, n_head, n_kv, q_out, (__half*) k_cache, (__half*) v_cache, cell0, qs, cap, cell0_dev, q8, far_kv,
                    NoPrepSegs{});
-    else
-        launch_pdl(attn_qk_prepare_kernel<128>, grid, dim3(128), 0, (cudaStream_t) stream, q_full, k, v, q_norm, k_norm, eps, r,
+    else {
+        auto kernel = k_norm ? attn_qk_prepare_kernel<128> : attn_qk_prepare_kernel<128, float, float, NoPrepSegs, false>;
+        launch_pdl(kernel, grid, dim3(128), 0, (cudaStream_t) stream, q_full, k, v, q_norm, k_norm, eps, r,
                    pos, n_head, n_kv, q_out, (__half*) k_cache, (__half*) v_cache, cell0, qs, cap, cell0_dev, q8, far_kv,
                    NoPrepSegs{});
+    }
     check("attn_qk_prepare");
 }
 

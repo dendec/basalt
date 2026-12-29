@@ -10,6 +10,7 @@ from serve.models.gemma4 import Gemma4
 from serve.models.glm5next import Glm5Next
 from serve.models.hy4flash import OFFICIAL_SUFFIX, Hy4Flash, Tags
 from serve.models.inkling2 import END, HEADER, TOOL_JSON, Inkling2
+from serve.models.minicpm5 import MiniCPM5
 from serve.models.mistral5 import Mistral5
 from serve.models.museglimmer import MuseGlimmer
 from serve.models.qwen import Qwen
@@ -47,6 +48,9 @@ def whole_calls():
         (Ernie55(), '<ernie:tool_call>\n<invoke name="write">\n' + params('<parameter name="{k}">{v}</parameter>\n')
                     + "</invoke>\n</ernie:tool_call>"),
         (Inkling2(), HEADER + "write" + TOOL_JSON + json.dumps({"name": "write", "args": ARGS}) + END),
+        (MiniCPM5(), '<function name="write">'
+                     + params('<param name="{k}"><![CDATA[{v}]]></param>')
+                     + "</function>"),
         (Mistral5(), "[TOOL_CALLS]write[ARGS]" + json.dumps(ARGS)),
         (Qwen(), qwen),
         (Qwen4(), qwen),

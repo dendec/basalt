@@ -199,6 +199,7 @@ public:
     std::vector<std::vector<Element>> stack_elements() const;
 
 private:
+    friend class SchemaConverter;
     friend struct JsonKeyAccess;
     struct Arena;
     struct PatternSet;

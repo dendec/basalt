@@ -280,6 +280,8 @@ bool ExpertTier::open(const Reserve& reserve, float* h_rows, core::LoadPlan& rea
         const uint64_t cold_ram_total = (p.any_per_expert && dev_homes > 0) ? cold_ram_bytes(dev_homes) : 0;
         const uint64_t ram_avail = ram_avail_for(usable, p.main_homes);
         int slots = (int) std::min<uint64_t>(places_in(ram_avail, dev_homes, cold_ram_total), (uint64_t) n_expert_);
+        if (!p.any_per_expert && ram_class_caps_.empty())
+            return core::policy::ram_slots(slots, n_expert_, p.one_each_ram, s_.resident_budget, s_.diag_tier_ram);
         if (s_.resident_budget > 0) {
             uint64_t b_slots = !ram_class_caps_.empty() ? (uint64_t) tiered_ram_places(s_.resident_budget, dev_homes)
                                                         : s_.resident_budget / p.one_each_ram;
@@ -365,14 +367,8 @@ bool ExpertTier::open(const Reserve& reserve, float* h_rows, core::LoadPlan& rea
             if (p.unified && s_.diag_tier_ram != 0) {
                 const int left = n_expert_ - std::min(p.peer_slots, n_expert_);
                 const int min_main = std::max(s_.top_k, 1);
-                int want_ram = 0;
-                if (s_.diag_tier_ram > 0) {
-                    want_ram = std::min(left, s_.diag_tier_ram);
-                } else {
-                    want_ram = core::policy::unified_file_cache_slots(n_expert_, p.main_homes, p.peer_slots, s_.top_k);
-                    if (s_.resident_budget > 0)
-                        want_ram = (int) std::min<uint64_t>((uint64_t) want_ram, s_.resident_budget / p.one_each_ram);
-                }
+                int want_ram = core::policy::unified_ram_target(n_expert_, p.main_homes, p.peer_slots, s_.top_k,
+                                                                 s_.diag_tier_ram, s_.resident_budget, p.one_each_ram);
                 const uint64_t pool = pool_room();
                 if (pool > usable) {
                     const uint64_t room = core::ram_tier_room(usable, plan_extra + tier_extra, true);
@@ -820,13 +816,10 @@ int64_t ExpertTier::gpu_slots() const {
 
 void ExpertTier::expert_pairs(std::vector<uint8_t>& pair_home, std::vector<uint32_t>& lookups) {
     if (!map_.is_open()) map_.open(n_layers_, n_expert_);
-    pair_home.clear();
-    for (int l = 0; l < n_layers_; ++l)
-        for (int e = 0; e < n_expert_; ++e) {
-            const Source s = locate(l, e);
-            pair_home.push_back((uint8_t) (s.dev ? ExpertHome::Vram : s.peer ? ExpertHome::Peer : s.pinned ? ExpertHome::Ram : ExpertHome::File));
-        }
-    map_.take(lookups);
+    map_.take_routed(pair_home, lookups, [&](int l) { return layer_bytes(l) != 0; }, [&](int l, int e) {
+        const Source s = locate(l, e);
+        return s.dev ? ExpertHome::Vram : s.peer ? ExpertHome::Peer : s.pinned ? ExpertHome::Ram : ExpertHome::File;
+    });
 }
 
 program::ExpertSpill ExpertTier::spill() const {
@@ -840,7 +833,10 @@ program::ExpertSpill ExpertTier::spill() const {
     } else {
         for (const ExpertTierSpec::Layer& e : s_.layers) bytes += e.blob_bytes * (uint64_t) homes_.file;
     }
-    return {(int64_t) n_layers_ * homes_.file, (int64_t) n_layers_ * n_expert_, bytes};
+    int64_t routed = 0;
+    for (int l = 0; l < n_layers_; ++l)
+        if (layer_bytes(l) != 0) ++routed;
+    return {routed * homes_.file, routed * n_expert_, bytes};
 }
 
 }  // namespace basalt::core

@@ -170,6 +170,15 @@ inline uint64_t unified_ram_need_avail(uint64_t tier_reserve, uint64_t one_each_
 /// promotion stay active instead of leaving cold domain experts permanently unpromotable on synchronous mmap faults.
 int unified_file_cache_slots(int n_expert, int main_homes, int peer_slots, int top_k);
 
+inline int unified_ram_target(int experts, int homes, int peers, int top_k, int requested, uint64_t budget, uint64_t bytes) {
+    if (requested >= 0) {
+        const int left = peers < experts ? experts - peers : 0;
+        return requested < left ? requested : left;
+    }
+    const int want = unified_file_cache_slots(experts, homes, peers, top_k);
+    return budget && bytes && budget / bytes < (uint64_t) want ? (int) (budget / bytes) : want;
+}
+
 /// Main-card home slots to yield on a unified-memory GPU so `want_ram` pinned RAM slots (plus one swap spare and the
 /// 1/37th pinned-page tracking overhead of `ram_tier_room`) fit above `tier_reserve` in `host_avail`. Never shrinks
 /// `main_homes` below `min_main`.
@@ -497,6 +506,12 @@ inline int64_t slots_beside(uint64_t free_bytes, uint64_t keep, uint64_t one_eac
     if (free_bytes <= keep || one_each == 0 || most <= 0) return 0;
     const uint64_t n = (free_bytes - keep) / one_each;
     return n < (uint64_t) most ? (int64_t) n : most;
+}
+
+// A diagnostic placement overrides automatic sizing and the resident byte budget.
+inline int ram_slots(int available, int experts, uint64_t one_each, uint64_t budget, int fixed) {
+    if (fixed >= 0) return std::min(fixed, experts);
+    return budget ? (int) slots_beside(budget, 0, one_each, available) : available;
 }
 
 /// Even with all copies lent, each expert needs either a home across the layers or its staging space.

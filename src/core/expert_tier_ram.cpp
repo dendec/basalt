@@ -241,8 +241,7 @@ bool ExpertTier::load_ram(core::LoadPlan& plan, std::string& err) {
         ram_total += core::ram_padded(ram_span(l));
     }
     const bool huge = !core::pin_reaches_cma(ram_total);   // (see pin_reaches_cma)
-    // the mapping reaches the model's own cards only: an offloaded encoder/drafter card visible after them is no
-    // reader of the RAM tier (mapping a host VMM arena into it pressures its residency for nothing).
+    // Map only the model's cards. Offloaded encoders and drafters never read the RAM tier.
     std::vector<int> host_devices;
     host_devices.reserve(s_.gpus.cards.size());
     for (const auto& c : s_.gpus.cards) host_devices.push_back(c.device);
@@ -619,13 +618,18 @@ bool ExpertTier::land_ram(std::string& err) {
         if (host_pinned)
             basalt::log::info(s_.area.c_str(), "RAM expert tier: %.2f GiB CUDA-pinned through host VMM", host_pinned / 1073741824.0);
         ++backing_epoch_;
-        int unpinned = 0;
-        for (const core::RamPin& p : ram_pins_) unpinned += p.registered_bytes == 0;
+        int unpinned = 0, allocated = 0;
+        const char* note = "";
+        for (size_t l = 0; l < ram_pins_.size(); ++l) {
+            if (!ram_allocations_[l].capacity()) continue;
+            ++allocated;
+            if (ram_pins_[l].registered_bytes) continue;
+            ++unpinned;
+            note = ram_pins_[l].lock_note.c_str();
+        }
         if (unpinned > 0)
-            basalt::log::warn(s_.area.c_str(), "RAM expert tier: %d of %d layers not pinned, locked: %s", unpinned, n_layers_,
-                              ram_pins_[(size_t) n_layers_ - 1].lock_note.c_str());
-        // Pinned past what the driver backs, the runtime stops answering on every card, and returning the pages does not
-        // bring it back: the start ends here rather than at the first request.
+            basalt::log::warn(s_.area.c_str(), "RAM expert tier: %d of %d layers not pinned, locked: %s", unpinned, allocated, note);
+        // Excessive pinning can stall every card even after releasing the pages. Check before the first request.
         std::vector<int> cards{-1};   // the main card is the current one
         for (const auto& p : peers_) cards.push_back(p->device());
         std::string dead;
