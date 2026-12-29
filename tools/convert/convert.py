@@ -16,6 +16,7 @@
     python3 tools/convert/convert.py --checkpoint QWEN4_MOE_DIR --out MODEL.basalt [--name NAME] [--workers N] [--force]
     python3 tools/convert/convert.py --checkpoint QWEN35_DIR --out MODEL.basalt [--drafter DFLASH2_DIR] [--head nvfp4] [--name NAME] [--workers N] [--force]
     python3 tools/convert/convert.py --checkpoint INKLING2_DIR --out MODEL.basalt [--dflash2 DFLASH2_DIR] [--trunk bf16] [--name NAME] [--workers N] [--force]
+    python3 tools/convert/convert.py --checkpoint HYV3_DIR --out MODEL.basalt [--name NAME] [--workers N] [--force]
     python3 tools/convert/convert.py --checkpoint MINICPM5_DIR --out MODEL.basalt [--name NAME] [--workers N] [--force]
     python3 tools/convert/convert.py --checkpoint ERNIE55_DIR --out MODEL.basalt [--name NAME] [--workers N] [--force]
     python3 tools/convert/convert.py --checkpoint MISTRAL5_DIR --out MODEL.basalt [--no-vision] [--name NAME] [--workers N] [--force]
@@ -730,6 +731,12 @@ def main():
                 ap.error("--drafter and --head go with a qwen35 checkpoint")
             import checkpoint_mistral5 as M5
             M5.build(a, Job, fingerprint, die)
+            return
+        if checkpoint_model_type(Path(a.checkpoint)) == "hy_v3":
+            if a.drafter or a.head:
+                ap.error("--drafter and --head do not apply to hyv3")
+            import checkpoint_hyv3
+            checkpoint_hyv3.build(a, Job, die)
             return
         if checkpoint_model_type(Path(a.checkpoint)) == "minicpm5_moe":
             if a.head:

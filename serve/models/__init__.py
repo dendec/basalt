@@ -44,6 +44,7 @@ class Dialect:
     thinks_in_blocks = False                # its thinking is a block of its reply: the grammar is told when it is off
     closes_message_for_call = False         # a reply of messages: a forced call after an open text message first closes it
     grammar_bans_thinking = False           # thinking off: a request's grammar is told, so its think tag never opens
+    default_thinking = True                 # whether an unconfigured request opens a reasoning block
     minimal_effort = False                  # the template has a `minimal` level (else minimal is thinking off)
     terse_block = False                     # the template has the Qwen Sharp terse block switch (`terse`)
     none_effort = False                     # the template has a `none` level that still opens a short thinking block
@@ -131,6 +132,9 @@ def dialect_for(arch: str | None, template: str | None = None, protocol: str | N
     """The dialect of a model file's architecture; None (no file: the mock engine) is the plain chat-template one. Qwen4's
     and Qwen3.5's are both architecture qwen4exp: the pack's chat `protocol` (its metadata, CHAT_PROTOCOL_KEY)
     says Qwen4's, else the model's own chat `template` does by what it writes."""
+    if arch == "hyv3":
+        from serve.models.hyv3 import HyV3
+        return HyV3()
     if arch == "minicpm5":
         from serve.models.minicpm5 import MiniCPM5
         return MiniCPM5()

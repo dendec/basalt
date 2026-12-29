@@ -101,7 +101,9 @@ def tokenizer_kv(ck: Checkpoint, pre_name: str = "qwen35", split: str | list[str
                 or any(p.get("type") != "Split" or p.get("behavior") != "Isolated" or p.get("invert")
                        for p in stages[:-1])
                 or stages[-1].get("type") != "ByteLevel" or stages[-1].get("add_prefix_space", True)
-                or stages[-1].get("use_regex", True) or tj.get("normalizer") or model.get("ignore_merges")):
+                or stages[-1].get("use_regex", True)
+                or (tj.get("normalizer") and tj["normalizer"] != {"type": "Sequence", "normalizers": []})
+                or model.get("ignore_merges")):
             raise S.ConvertError(f"tokenizer.json: expected isolated splits and byte BPE for {pre_name}")
     # the whole sequence, since add_prefix_space or a second regex would change the ids; trim_offsets moves offsets only
     steps = [{k: v for k, v in p.items() if k != "trim_offsets"} for p in pre.get("pretokenizers", [])]

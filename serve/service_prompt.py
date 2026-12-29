@@ -210,8 +210,10 @@ class ServicePrompt:
         """The request's template kwargs, with the server's default effort when it names no effort and no thinking
         switch (a request's budget already named a level); `minimal` is thinking off for a template without that level."""
         kwargs = self.minimal_off(kwargs)
-        if self.reasoning_effort is None or "reasoning_effort" in kwargs or "enable_thinking" in kwargs:
+        if "reasoning_effort" in kwargs or "enable_thinking" in kwargs:
             return kwargs
+        if self.reasoning_effort is None:
+            return kwargs if self.dialect.default_thinking else {**kwargs, "enable_thinking": False}
         return {**kwargs, **effort_kwargs(self.reasoning_effort)}
 
     def encode_prompt(self, messages, tools, kwargs, videos=None, force=None) -> list[int]:

@@ -6,44 +6,14 @@
 #include "basalt/core/gpu_mem_info.hpp"
 #include "basalt/core/load_progress.hpp"
 #include "basalt/core/device_take.hpp"
+#include "basalt/core/routed_pack.hpp"
 #include "basalt/kernels/gqa_attn.hpp"
 #include "basalt/kernels/logprobs.hpp"
 #include "basalt/platform/file.hpp"
 
 #include <algorithm>
-#include <sstream>
 
 namespace basalt::models::minicpm5 {
-namespace {
-uint64_t number(const core::Json& object, const char* name) {
-    const auto* f = object.get(name);
-    if (!f || f->type != core::Json::Type::Int || f->neg) throw std::runtime_error(std::string("invalid ") + name);
-    return f->u;
-}
-
-void read_layout(const core::ModelFile& file, core::ExpertTierSpec& spec) {
-    spec.range = file.range("experts");
-    std::vector<uint8_t> bytes;
-    std::string err;
-    if (spec.range.bytes != (Layers - 1) * Experts * Blob || file.range("experts.layout").bytes > 65536)
-        throw std::runtime_error("invalid expert section size");
-    if (!file.read("experts.layout", bytes, err)) throw std::runtime_error(err);
-    std::istringstream input(std::string(bytes.begin(), bytes.end()));
-    std::string line;
-    if (!std::getline(input, line) || !line.starts_with("# experts v6:")) throw std::runtime_error("expected experts.layout v6");
-    spec.layers.resize(Layers - 1);
-    for (int i = 1; i < Layers; ++i) {
-        int layer, gu, down;
-        uint64_t offset, size;
-        if (!(input >> layer >> gu >> down >> offset >> size) || layer != i || gu != 40 || down != 40 ||
-            offset != (i - 1) * Experts * Blob || size != Blob)
-            throw std::runtime_error("bad expert layout for layer " + std::to_string(i));
-        spec.layers[i - 1] = {gu, down, offset, size};
-    }
-    if (input >> line) throw std::runtime_error("extra expert layout row");
-}
-}  // namespace
-
 Model::~Model() {
     if (stream) cudaStreamSynchronize(stream);
     tier.reset();
@@ -68,7 +38,6 @@ StartPlan Model::measure(const model::LoadRequest& r, const core::ModelFile& fil
         throw std::runtime_error("expected one native text pack, one session and at most eight verify rows");
     StartPlan plan;
     auto& spec = plan.spec;
-    read_layout(file, spec);
     spec.area = "basalt minicpm5";
     spec.name = "minicpm5";
     spec.n_layers = Layers - 1;
@@ -76,29 +45,7 @@ StartPlan Model::measure(const model::LoadRequest& r, const core::ModelFile& fil
     spec.top_k = Used;
     spec.n_embd = H;
     spec.n_ff = FF;
-    spec.path = file.path();
-    spec.gpus = r.gpus;
-    spec.diag_tier_ram = r.diag_tier_ram;
-    spec.diag_tier_vram = r.diag_tier_vram;
-    spec.diag_tier_frozen = r.diag_tier_frozen;
-    spec.vram_reserve_mib = r.vram_reserve_mib;
-    spec.expert_cache = r.expert_cache;
-    spec.resident_budget = r.resident_budget;
-    spec.pool_workers = r.pool_workers;
-    spec.pool_affinity = r.pool_affinity;
-    spec.pool_affinity_given = r.pool_affinity_given;
-    spec.expert_profile = r.expert_profile;
-    spec.keep_homes = true;  // The full KV and prompt workspace are allocated before the tier opens.
-    spec.claims_per_row = 128;
-    spec.victim_half_life = 256;
-    spec.admit_margin = 2;
-    auto& reserve = plan.reserve;
-    reserve.homes = reserve.copies = reserve.modules = 256ull << 20;
-    // One home keeps the CPU path available for the other routes. An explicit cache must fit in full.
-    auto minimum = spec;
-    minimum.top_k = std::clamp(spec.expert_cache / spec.n_layers, 1, Experts);
-    plan.minimum = core::ExpertTier::least_free(minimum, reserve);
-    plan.unified = core::current_device_unified_memory();
+    core::reserve_routed_tier(plan, r, file, Blob);
     Model preview;
     plan.size = preview.layout(r, file, nullptr);
     return plan;
@@ -114,19 +61,10 @@ Sizing Model::layout(const model::LoadRequest& r, const core::ModelFile& file, c
     const auto* tensors = file.meta().get("tensors");
     const auto* arch = file.meta().get("arch");
     if (!arch || arch->s != "minicpm5" || !tensors || !tensors->is_object()) throw std::runtime_error("invalid pack metadata");
-    std::vector<std::pair<uint64_t,uint64_t>> spans;
+    core::RoutedTensors dense_tensors{*tensors, dense.bytes, {}};
     auto load = [&](const std::string& name, int type, int cols, int rows = 0, bool widen = false,
                     core::MappedTable* lookup = nullptr) -> void* {
-        const auto* t = tensors->get(name);
-        if (!t || number(*t, "type_id") != (uint64_t) type) throw std::runtime_error("missing or mistyped " + name);
-        const auto* shape = t->get("shape");
-        const uint64_t count = (uint64_t) cols * std::max(rows, 1);
-        const uint64_t bytes = type == 45 ? count * 9 / 16 : count * (type == 30 ? 2 : 4);
-        const uint64_t off = number(*t, "offset");
-        if (!shape || !shape->is_array() || shape->count != (rows ? 2u : 1u) || shape->items[0].num() != cols ||
-            (rows && shape->items[1].num() != rows) || number(*t, "bytes") != bytes || off % 4096 ||
-            off > dense.bytes || bytes > dense.bytes - off) throw std::runtime_error("bad shape or range for " + name);
-        spans.emplace_back(off, off + bytes);
+        const auto [off, bytes] = dense_tensors.take(name, type, cols, rows);
         if (name.starts_with("dspark.") && !draft) return nullptr;
         const uint64_t device_bytes = widen ? bytes * 2 : bytes;
         if (lookup) size.pinned += bytes;
@@ -301,10 +239,7 @@ Sizing Model::layout(const model::LoadRequest& r, const core::ModelFile& file, c
                 for (auto* call : {&l.context, &l.qkv, &l.output, &l.gate_up, &l.down}) budget(*call);
         }
     }
-    if (spans.size() != tensors->members.size()) throw std::runtime_error("unexpected dense tensor");
-    std::sort(spans.begin(), spans.end());
-    for (size_t i = 1; i < spans.size(); ++i)
-        if (spans[i].first < spans[i - 1].second) throw std::runtime_error("overlapping dense tensors");
+    dense_tensors.finish();
     buffer(workspace.tickets, workspace.tickets_n);
     size.layers = cache_layers();
     size.rows = verify_rows;

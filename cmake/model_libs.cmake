@@ -766,3 +766,18 @@ if(BUILD_TESTING)
 endif()
 include(src/models/deepseek41/vision/vision.cmake)
 endif()
+
+if(BASALT_MODEL_HYV3)
+  add_library(model_hyv3 STATIC src/models/hyv3/adapter.cpp src/models/hyv3/model.cpp src/models/hyv3/forward.cpp
+                                 src/models/hyv3/state.cpp src/models/hyv3/memory_plan.cpp)
+  target_include_directories(model_hyv3 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories}
+                                                ${CMAKE_CURRENT_SOURCE_DIR}/src/program/tokenizer)
+  target_link_libraries(model_hyv3 PUBLIC model tokenizer core kernels kernels_tile window_gemm expert_tier session_core ${_gpu_runtime_target} warnings)
+  if(BUILD_TESTING)
+    add_executable(hyv3_session tests/models/hyv3/session.cpp)
+    target_include_directories(hyv3_session PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${_gpu_include_directories})
+    target_link_libraries(hyv3_session PRIVATE model_hyv3)
+    basalt_gpu_test(NAME hyv3_session COMMAND hyv3_session)
+    set_tests_properties(hyv3_session PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+  endif()
+endif()

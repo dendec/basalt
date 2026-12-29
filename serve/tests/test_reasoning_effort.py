@@ -17,6 +17,7 @@ from serve.models.ernie55 import Ernie55
 from serve.models.mistral5 import Mistral5
 from serve.models.gemma4 import Gemma4
 from serve.models.glm5next import Glm5Next
+from serve.models.hyv3 import HyV3
 from serve.models.hy4flash import Hy4Flash
 from serve.models.inkling2 import Inkling2
 from serve.models.museglimmer import MuseGlimmer
@@ -137,6 +138,7 @@ def dialect_services(effort=None):
     return [(name, tier_service(dialect, source, effort)) for name, dialect, source in (
         ("qwen", Qwen(), TEMPLATE.read_text(encoding="utf-8")), ("qwen4", Qwen4(), ""), ("deepseek41", DeepSeek41(), ""),
         ("ernie55", Ernie55(), ""), ("mistral5", Mistral5(), ""),
+        ("hyv3", HyV3(), fixture("hyv3_chat_template.jinja")),
         ("minicpm5", MiniCPM5(), fixture("minicpm5_chat_template.jinja")),
         ("glm5next", Glm5Next(), fixture("glm5next_chat_template.jinja")),
         ("hy4flash", Hy4Flash(), fixture("hy4_flash_chat_template.jinja")), ("hy41flash", Hy4Flash(), hy41_template()),
@@ -219,6 +221,16 @@ class EffortTiers(unittest.TestCase):
     def test_minimal_is_a_tier_only_where_the_template_has_the_level(self):
         for name, svc in dialect_services():
             self.assertEqual("minimal" in svc.supported_efforts(), svc.dialect.minimal_effort, name)
+
+    def test_hyv3_translation_starts_in_content_unless_effort_is_requested(self):
+        svc = tier_service(HyV3(), fixture("hyv3_chat_template.jinja"))
+        self.assertEqual(rendered(svc, None), "<｜hy_begin▁of▁sentence｜><｜reasoning_mode｜>reasoning_effort:no_think"
+                         "<｜hy_User｜>hi<｜hy_Assistant｜><think></think>")
+        self.assertEqual(svc.default_effort(), "none")
+        self.assertEqual(svc.supported_efforts(), ["high", "low", "none"])
+        self.assertFalse(svc.thinking_on(svc.thinking_kwargs({})))
+        self.assertTrue(rendered(svc, "low").endswith("<｜hy_Assistant｜><think>"))
+        self.assertEqual(svc.dialect.stop_texts, ("<eos:6124c78e>",))
 
     def test_gemma4_takes_no_levels_only_the_switch(self):
         svc = tier_service(Gemma4(), fixture("gemma4_chat_template.jinja"))

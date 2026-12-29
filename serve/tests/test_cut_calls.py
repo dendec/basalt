@@ -75,8 +75,9 @@ def read(dialect, reply, *, capped=False):
 
 
 class CutCalls(unittest.TestCase):
-    def test_every_dialect_is_here(self):
-        self.assertEqual({type(dialect) for dialect, _ in whole_calls()}, concrete_dialects())
+    def test_every_tool_dialect_is_here(self):
+        expected = {cls for cls in concrete_dialects() if cls.caps["supports_tool_calls"]}
+        self.assertEqual({type(dialect) for dialect, _ in whole_calls()}, expected)
 
     def test_arguments_that_parse_are_the_whole_call_s(self):
         for dialect, reply in whole_calls():

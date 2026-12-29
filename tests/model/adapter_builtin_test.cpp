@@ -81,6 +81,12 @@ int main(int argc, char** argv) {
 #else
     expect("hy4flash", false);
 #endif
+#ifdef BASALT_MODEL_HYV3
+    expect("hyv3", true);
+    check(model::find_flag("--kv", "hyv3"), "hyv3 accepts KV cache format selection");
+#else
+    expect("hyv3", false);
+#endif
 #ifdef BASALT_MODEL_MINICPM5
     expect("minicpm5", true);
     check(model::find_flag("--spec", "minicpm5") && model::find_flag("--suffix-draft", "minicpm5"),
